@@ -127,6 +127,10 @@ def application(env,start):
     if path!="/" or env.get("REQUEST_METHOD")!="GET": return reply(start,"404 Not Found","Not found")
     if len(os.getenv("DASHBOARD_PASSWORD",""))<24: return reply(start,"503 Service Unavailable","Dashboard not configured")
     if not authorized(env): return reply(start,"401 Unauthorized","Private dashboard",(("WWW-Authenticate",'Basic realm="Cost Tracker", charset="UTF-8"'),))
+    if os.getenv("DASHBOARD_MODE")=="snapshot":
+        from snapshot import render_snapshot
+        try: return reply(start,"200 OK",shell(render_snapshot(env)))
+        except (ValueError, KeyError, TypeError): return reply(start,"503 Service Unavailable","Snapshot not configured")
     now=dt.datetime.now(UTC)
     q=parse_qs(env.get("QUERY_STRING","")[:500])
     def get(k,default): return q.get(k,[default])[0]
