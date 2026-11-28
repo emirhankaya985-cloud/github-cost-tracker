@@ -1,7 +1,9 @@
 import unittest, os, base64
 from unittest.mock import patch
 from decimal import Decimal
-from dashboard import aggregate, change, previous, authorized, application, months
+from dashboard import aggregate, change, previous, authorized, application, months, issue_session, COOKIE, FAILURES
+from io import BytesIO
+from urllib.parse import urlencode
 def sample(**kw):
     return dict(dict(date="2026-11-01",product="Actions",sku="Linux",quantity=10,unitType="minutes",grossAmount="10.01",discountAmount="9.01",netAmount="1",repositoryName="owner/repo"),**kw)
 class DashboardTests(unittest.TestCase):
@@ -27,7 +29,7 @@ class DashboardTests(unittest.TestCase):
         with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30}),patch("dashboard.fetch_month") as f:
             result=[]
             application({"PATH_INFO":"/","REQUEST_METHOD":"GET"},lambda s,h:result.append(s))
-            self.assertEqual(result,["401 Unauthorized"]); f.assert_not_called()
+            self.assertEqual(result,["200 OK"]); f.assert_not_called()
     def test_health_no_api(self):
         with patch("dashboard.fetch_month") as f:
             result=[]
@@ -35,11 +37,11 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(result,["200 OK"]); f.assert_not_called()
     def test_auth(self):
         with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30}):
-            self.assertTrue(authorized({"HTTP_AUTHORIZATION":"Basic "+base64.b64encode(("owner:"+"x"*30).encode()).decode()}))
+            self.assertTrue(authorized({"HTTP_COOKIE":COOKIE+"="+issue_session()}))
     def test_authenticated_render(self):
         with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30}),patch("dashboard.fetch_month",return_value=([],None,False)):
             status=[]
-            body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"month=2025-11","HTTP_AUTHORIZATION":"Basic "+base64.b64encode(("owner:"+"x"*30).encode()).decode()},lambda s,h:status.append(s))
+            body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"month=2025-11","HTTP_COOKIE":COOKIE+"="+issue_session()},lambda s,h:status.append(s))
             self.assertEqual(status,["200 OK"]); self.assertIn(b"GitHub Cost Tracker",body[0])
 
 
@@ -48,7 +50,47 @@ class DashboardTests(unittest.TestCase):
         fixture={"2025-11":{"gross":"10","discount":"10","net":"0","compute":"1","storage":"0.1","repos":{"sample":"10"}}}
         with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"snapshot","BILLING_SNAPSHOT":json.dumps(fixture)}),patch("dashboard.fetch_month") as f:
             status=[]
-            result=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","HTTP_AUTHORIZATION":"Basic "+base64.b64encode(("owner:"+"x"*30).encode()).decode()},lambda s,h:status.append(s))
+            result=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","HTTP_COOKIE":COOKIE+"="+issue_session()},lambda s,h:status.append(s))
             self.assertEqual(status,["200 OK"])
             self.assertIn(b"sample",result[0])
+            f.assert_not_called()
+
+    def test_login_and_logout(self):
+        FAILURES.clear()
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*18}),patch("dashboard.fetch_month") as f:
+            response=[]
+            body=urlencode({"password":"x"*18}).encode()
+            env={"PATH_INFO":"/login","REQUEST_METHOD":"POST","CONTENT_TYPE":"application/x-www-form-urlencoded","CONTENT_LENGTH":str(len(body)),"wsgi.input":BytesIO(body)}
+            application(env,lambda s,h:response.append((s,dict(h))))
+            status,headers=response[-1]
+            self.assertEqual(status,"303 See Other")
+            self.assertNotIn("WWW-Authenticate",headers)
+            value=headers["Set-Cookie"]
+            self.assertIn("HttpOnly",value)
+            self.assertIn("Secure",value)
+            self.assertTrue(authorized({"HTTP_COOKIE":value.split(";")[0]}))
+            self.assertFalse(authorized({"HTTP_COOKIE":value.split(";")[0]+"a"}))
+            application({"PATH_INFO":"/logout","REQUEST_METHOD":"POST"},lambda s,h:response.append((s,dict(h))))
+            self.assertIn("Max-Age=0",response[-1][1]["Set-Cookie"])
+            f.assert_not_called()
+    def test_wrong_password_and_rate_limit(self):
+        FAILURES.clear()
+        try:
+            with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*18}),patch("dashboard.fetch_month") as f:
+                for i in range(9):
+                    response=[]
+                    body=b"password=wrong"
+                    application({"PATH_INFO":"/login","REQUEST_METHOD":"POST","CONTENT_TYPE":"application/x-www-form-urlencoded","CONTENT_LENGTH":str(len(body)),"wsgi.input":BytesIO(body)},lambda s,h:response.append((s,dict(h))))
+                    self.assertEqual(response[-1][0],"401 Unauthorized" if i<8 else "429 Too Many Requests")
+                    self.assertNotIn("Set-Cookie",response[-1][1])
+                    self.assertNotIn("WWW-Authenticate",response[-1][1])
+                f.assert_not_called()
+        finally: FAILURES.clear()
+    def test_login_page_no_username(self):
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*18}),patch("dashboard.fetch_month") as f:
+            result=[]
+            body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET"},lambda s,h:result.append((s,dict(h))))[0]
+            self.assertIn(b'type="password"',body)
+            self.assertNotIn(b'name="username"',body)
+            self.assertNotIn("WWW-Authenticate",result[0][1])
             f.assert_not_called()

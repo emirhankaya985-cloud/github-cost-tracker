@@ -1,5 +1,6 @@
 """Private on-demand billing dashboard; no background jobs."""
-import base64, binascii, calendar, datetime as dt, hmac, html, os, threading, time
+import calendar, datetime as dt, hmac, html, os, threading, time, secrets, re
+from http.cookies import SimpleCookie, CookieError
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -65,13 +66,52 @@ def fetch_month(suffix,owner,y,m,force=False):
             while len(CACHE)>32: CACHE.pop(next(iter(CACHE)))
         return rows,None,False
     except Exception: return None,"GitHub verisi doğrulanamadı (izin, ağ veya API yanıtı)",False
+SESSION_KEY=secrets.token_bytes(32)
+SESSION_SECONDS=12*60*60
+LOGIN_LOCK=threading.Lock()
+FAILURES=[]
+COOKIE="__Host-cost_session"
+def signature(value):
+    key=hmac.digest(SESSION_KEY,os.getenv("DASHBOARD_PASSWORD","").encode(),"sha256")
+    return hmac.new(key,value.encode(),"sha256").hexdigest()
+def issue_session():
+    value=str(int(time.time())+SESSION_SECONDS)+"."+secrets.token_hex(16)
+    return value+"."+signature(value)
 def authorized(env):
-    pw=os.getenv("DASHBOARD_PASSWORD","")
-    if len(pw)<24: return False
+    if len(os.getenv("DASHBOARD_PASSWORD",""))<16: return False
     try:
-        scheme,value=env.get("HTTP_AUTHORIZATION","").split(" ",1)
-        return scheme.lower()=="basic" and hmac.compare_digest(base64.b64decode(value,validate=True),("owner:"+pw).encode())
-    except (ValueError,TypeError,binascii.Error): return False
+        cookies=SimpleCookie()
+        cookies.load(env.get("HTTP_COOKIE","")[:4096])
+        value=cookies[COOKIE].value
+        if not re.fullmatch(r"[0-9]{1,12}\.[0-9a-f]{32}\.[0-9a-f]{64}",value): return False
+        payload,sig=value.rsplit(".",1)
+        expiry=int(payload.split(".",1)[0])
+        return time.time()<expiry<=time.time()+SESSION_SECONDS and hmac.compare_digest(sig,signature(payload))
+    except (KeyError,ValueError,CookieError): return False
+def cookie(value,age):
+    return ("Set-Cookie",COOKIE+"="+value+"; Path=/; Max-Age="+str(age)+"; Secure; HttpOnly; SameSite=Strict")
+def login_page(message=""):
+    return shell('<section style="max-width:420px;margin:12vh auto"><small>GITHUB · ÖZEL PANEL</small><h1>GitHub Cost Tracker</h1><p>Devam etmek için şifreni gir.</p>'+('<p class="warn" role="alert">'+esc(message)+'</p>' if message else '')+'<form method="post" action="/login" style="display:grid"><label>Şifre<input type="password" name="password" autocomplete="current-password" maxlength="256" required autofocus></label><button type="submit">Giriş yap</button></form></section>')
+def login(env,start):
+    if env.get("HTTP_ORIGIN") not in (None,"","https://github-cost-tracker.onrender.com") or env.get("HTTP_SEC_FETCH_SITE")=="cross-site":
+        return reply(start,"403 Forbidden",login_page("Geçersiz istek."))
+    try:
+        size=int(env.get("CONTENT_LENGTH") or "0")
+        if not 1<=size<=2048 or not env.get("CONTENT_TYPE","").startswith("application/x-www-form-urlencoded"): raise ValueError()
+        fields=parse_qs(env["wsgi.input"].read(size).decode("utf-8"),max_num_fields=4)
+        password=fields.get("password",[""])[0]
+    except (ValueError,KeyError,UnicodeError):
+        return reply(start,"400 Bad Request",login_page("Geçersiz istek."))
+    now=time.monotonic()
+    with LOGIN_LOCK:
+        FAILURES[:]=[t for t in FAILURES if now-t<60]
+        if len(FAILURES)>=8:
+            return reply(start,"429 Too Many Requests",login_page("Çok fazla deneme. Bir dakika sonra tekrar dene."),(("Retry-After","60"),))
+        if not hmac.compare_digest(password.encode(),os.getenv("DASHBOARD_PASSWORD","").encode()):
+            FAILURES.append(now)
+            return reply(start,"401 Unauthorized",login_page("Şifre yanlış."))
+        FAILURES.clear()
+    return reply(start,"303 See Other","",(("Location","/"),cookie(issue_session(),SESSION_SECONDS)))
 def reply(start,status,body,extra=()):
     headers=[("Content-Type","text/html; charset=utf-8"),("Cache-Control","no-store, private, max-age=0"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer"),("X-Robots-Tag","noindex, nofollow"),("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")]
     start(status,headers+list(extra)); return [body.encode()]
@@ -124,12 +164,17 @@ def section(owner,y,m,product,records,history):
 def application(env,start):
     path=env.get("PATH_INFO","/")
     if path=="/health": return reply(start,"200 OK","OK")
-    if path!="/" or env.get("REQUEST_METHOD")!="GET": return reply(start,"404 Not Found","Not found")
-    if len(os.getenv("DASHBOARD_PASSWORD",""))<24: return reply(start,"503 Service Unavailable","Dashboard not configured")
-    if not authorized(env): return reply(start,"401 Unauthorized","Private dashboard",(("WWW-Authenticate",'Basic realm="Cost Tracker", charset="UTF-8"'),))
+    if len(os.getenv("DASHBOARD_PASSWORD",""))<16: return reply(start,"503 Service Unavailable","Dashboard not configured")
+    method=env.get("REQUEST_METHOD","GET")
+    if path=="/login" and method=="POST": return login(env,start)
+    if path=="/logout" and method=="POST":
+        return reply(start,"303 See Other","",(("Location","/"),cookie("",0)))
+    if path!="/" or method!="GET": return reply(start,"404 Not Found","Not found")
+    if not authorized(env): return reply(start,"200 OK",login_page())
+    logout='<form method="post" action="/logout" style="justify-content:end"><button type="submit">Çıkış yap</button></form>'
     if os.getenv("DASHBOARD_MODE")=="snapshot":
         from snapshot import render_snapshot
-        try: return reply(start,"200 OK",shell(render_snapshot(env)))
+        try: return reply(start,"200 OK",shell(render_snapshot(env)+logout))
         except (ValueError, KeyError, TypeError): return reply(start,"503 Service Unavailable","Snapshot not configured")
     now=dt.datetime.now(UTC)
     q=parse_qs(env.get("QUERY_STRING","")[:500])
@@ -156,4 +201,4 @@ def application(env,start):
         else: out+='<p class="warn">İki hesap toplamı eksik veri nedeniyle gösterilmiyor.</p>'
     for s,o in accounts: out+=section(o,y,m,product,{(yy,mm):records[(s,yy,mm)] for yy,mm in dates},history)
     out+='<footer>Kaynak: GitHub Enhanced Billing REST API. Kısa süreli bellek önbelleği. Arka plan işi, veritabanı ve keep-alive yok.</footer>'
-    return reply(start,"200 OK",shell(out))
+    return reply(start,"200 OK",shell(out+logout))
