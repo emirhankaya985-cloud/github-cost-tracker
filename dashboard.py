@@ -145,7 +145,7 @@ def section(owner,y,m,product,records,history):
     else: out+='<p class="warn">Önceki ay verisi alınamadı.</p>'
     count=today.day if (y,m)==(today.year,today.month) else calendar.monthrange(y,m)[1]
     out+='<h2>Günlük kullanım</h2>'+chart([(day,now["days"].get(day,blank())["grossAmount"]) for day in range(1,count+1)])
-    out+=table(["Gün","Brüt","İndirim","Net"],[(f"{day:02d}.{m:02d}",*[cash(now["days"].get(day,blank())[k]) for k in FIELDS]) for day in range(1,count+1)])
+    out+='<details class="daily-details"><summary style="cursor:pointer;padding:12px 0;font-weight:600;color:#8ab9ff">Günlük detayları göster / gizle</summary>'+table(["Gün","Brüt","İndirim","Net"],[(f"{day:02d}.{m:02d}",*[cash(now["days"].get(day,blank())[k]) for k in FIELDS]) for day in range(1,count+1)])+"</details>"
     names=set(now["repos"])|(set(old["repos"]) if old else set())
     rows=[]
     for name in sorted(names,key=lambda name:(-now["repos"].get(name,blank())["grossAmount"],name)):
@@ -167,14 +167,20 @@ def section(owner,y,m,product,records,history):
 def application(env,start):
     path=env.get("PATH_INFO","/")
     if path=="/health": return reply(start,"200 OK","OK")
+    embedded=path=="/integration/985"
+    if embedded:
+        secret=os.getenv("CONTROL_COST_BRIDGE","")
+        supplied=env.get("HTTP_X_COST_BRIDGE","")
+        if len(secret)<32 or not hmac.compare_digest(secret.encode(),supplied.encode()):
+            return reply(start,"403 Forbidden","Forbidden")
     if len(os.getenv("DASHBOARD_PASSWORD",""))<16: return reply(start,"503 Service Unavailable","Dashboard not configured")
     method=env.get("REQUEST_METHOD","GET")
     if path=="/login" and method=="POST": return login(env,start)
     if path=="/logout" and method=="POST":
         return reply(start,"303 See Other","",(("Location","/"),cookie("",0)))
-    if path!="/" or method!="GET": return reply(start,"404 Not Found","Not found")
-    if not authorized(env): return reply(start,"200 OK",login_page())
-    logout='<form method="post" action="/logout" style="justify-content:end"><button type="submit">Çıkış yap</button></form>'
+    if path not in ("/","/integration/985") or method!="GET": return reply(start,"404 Not Found","Not found")
+    if not embedded and not authorized(env): return reply(start,"200 OK",login_page())
+    logout='' if embedded else '<form method="post" action="/logout" style="justify-content:end"><button type="submit">Çıkış yap</button></form>'
     if os.getenv("DASHBOARD_MODE")=="snapshot":
         from snapshot import render_snapshot
         try: return reply(start,"200 OK",shell(render_snapshot(env)+logout))

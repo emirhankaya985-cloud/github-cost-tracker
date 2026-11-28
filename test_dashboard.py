@@ -116,3 +116,27 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual(result[0][1]["Referrer-Policy"],"same-origin")
                     self.assertEqual("Set-Cookie" in result[0][1],expected=="303 See Other")
             f.assert_not_called()
+
+    def test_daily_details_closed(self):
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"live"}),patch("dashboard.fetch_month",return_value=([sample()],None,False)):
+            # use November for current data; previous month gets empty rows
+            def fetch(s,o,y,m,force=False): return ([sample()] if m==11 else [],None,False)
+            with patch("dashboard.fetch_month",side_effect=fetch):
+                result=[]
+                body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"month=2026-11","HTTP_COOKIE":COOKIE+"="+issue_session()},lambda s,h:result.append(s))[0]
+                self.assertEqual(result,["200 OK"])
+                self.assertIn(b'<details class="daily-details">',body)
+                self.assertNotIn(b'<details open',body)
+    def test_bridge_requires_secret_and_never_logs_in(self):
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"live","CONTROL_COST_BRIDGE":"s"*48}),patch("dashboard.fetch_month",return_value=([],None,False)) as f:
+            env={"PATH_INFO":"/integration/985","REQUEST_METHOD":"GET","QUERY_STRING":"month=2025-11"}
+            status=[]
+            application(env,lambda s,h:status.append(s))
+            self.assertEqual(status,["403 Forbidden"])
+            f.assert_not_called()
+            status.clear()
+            body=application(dict(env,HTTP_X_COST_BRIDGE="s"*48),lambda s,h:status.append(s))[0]
+            self.assertEqual(status,["200 OK"])
+            self.assertIn(b"GitHub Cost Tracker",body)
+            self.assertNotIn(b'action="/logout"',body)
+            self.assertTrue(f.called)
