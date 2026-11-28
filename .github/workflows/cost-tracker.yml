@@ -1,0 +1,38 @@
+name: GitHub Cost Tracker
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify access or send full report
+        required: true
+        type: choice
+        default: verify
+        options:
+          - verify
+          - report
+  schedule:
+    - cron: '0 6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: cost-tracker
+  cancel-in-progress: false
+jobs:
+  tracker:
+    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TRACKER_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline unit tests
+        run: python3 -m unittest -v test_tracker
+      - name: Private Telegram report
+        env:
+          GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
+          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TRACKER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'report' }}
+        run: python3 tracker.py
