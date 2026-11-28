@@ -1,0 +1,54 @@
+name: Verify AFK token
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-afk.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cost-tracker
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline unit tests
+        run: python3 -m unittest -v test_tracker
+      - name: Verify read-only account, Actions and billing access
+        env:
+          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, datetime as dt
+          from tracker import API, discover, billing, UTC
+          token = os.getenv("GH_TOKEN_AFK", "")
+          if not token:
+              sys.exit("FAIL: GH_TOKEN_AFK missing")
+          api = API(token)
+          try:
+              repos, full = discover(api, "emirhankaya-AFK")
+          except Exception:
+              sys.exit("FAIL: identity or repository discovery")
+          if not full or not repos:
+              sys.exit("FAIL: repository discovery incomplete")
+          print("PASS: identity and repository discovery")
+          probe = next((r for r in repos if r.get("private")), None)
+          if probe is None:
+              sys.exit("FAIL: private repository access not demonstrated")
+          try:
+              api.get("/repos/" + probe["full_name"] + "/actions/runs", per_page=1)
+          except Exception:
+              sys.exit("FAIL: private Actions read access")
+          print("PASS: private Actions read access")
+          result = billing(api, "emirhankaya-AFK", dt.datetime.now(UTC).date())
+          if result is None:
+              sys.exit("FAIL: billing API access")
+          print("PASS: billing API access; amounts withheld")
+          PY
