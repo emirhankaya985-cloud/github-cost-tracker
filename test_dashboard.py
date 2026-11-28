@@ -41,3 +41,14 @@ class DashboardTests(unittest.TestCase):
             status=[]
             body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"month=2025-11","HTTP_AUTHORIZATION":"Basic "+base64.b64encode(("owner:"+"x"*30).encode()).decode()},lambda s,h:status.append(s))
             self.assertEqual(status,["200 OK"]); self.assertIn(b"GitHub Cost Tracker",body[0])
+
+
+    def test_snapshot_never_calls_github(self):
+        import json
+        fixture={"2025-11":{"gross":"10","discount":"10","net":"0","compute":"1","storage":"0.1","repos":{"sample":"10"}}}
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"snapshot","BILLING_SNAPSHOT":json.dumps(fixture)}),patch("dashboard.fetch_month") as f:
+            status=[]
+            result=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","HTTP_AUTHORIZATION":"Basic "+base64.b64encode(("owner:"+"x"*30).encode()).decode()},lambda s,h:status.append(s))
+            self.assertEqual(status,["200 OK"])
+            self.assertIn(b"sample",result[0])
+            f.assert_not_called()
