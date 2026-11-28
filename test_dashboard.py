@@ -94,3 +94,25 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn(b'name="username"',body)
             self.assertNotIn("WWW-Authenticate",result[0][1])
             f.assert_not_called()
+
+    def test_browser_login_origin(self):
+        FAILURES.clear()
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*18}),patch("dashboard.fetch_month") as f:
+            for origin,site,expected in [
+                ("https://github-cost-tracker.onrender.com","same-origin","303 See Other"),
+                ("null","same-origin","303 See Other"),
+                ("null","cross-site","403 Forbidden"),
+                ("null",None,"403 Forbidden"),
+                ("https://other.example","same-origin","403 Forbidden"),
+                ("https://github-cost-tracker.onrender.com","cross-site","403 Forbidden"),
+            ]:
+                with self.subTest(origin=origin,site=site):
+                    result=[]
+                    body=urlencode({"password":"x"*18}).encode()
+                    env={"PATH_INFO":"/login","REQUEST_METHOD":"POST","CONTENT_TYPE":"application/x-www-form-urlencoded","CONTENT_LENGTH":str(len(body)),"wsgi.input":BytesIO(body),"HTTP_ORIGIN":origin}
+                    if site: env["HTTP_SEC_FETCH_SITE"]=site
+                    application(env,lambda s,h:result.append((s,dict(h))))
+                    self.assertEqual(result[0][0],expected)
+                    self.assertEqual(result[0][1]["Referrer-Policy"],"same-origin")
+                    self.assertEqual("Set-Cookie" in result[0][1],expected=="303 See Other")
+            f.assert_not_called()
