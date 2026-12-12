@@ -21,3 +21,32 @@ class Tests(unittest.TestCase):
         class Mock:
             def get(self,*a,**kw): raise ValueError()
         self.assertIsNone(billing(Mock(),"x",dt.date(2026,11,28)))
+
+
+class TelegramOptionalTests(unittest.TestCase):
+    def test_no_credentials(self):
+        from unittest.mock import patch
+        from tracker import telegram_configured
+        import os
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(telegram_configured())
+    def test_partial_credentials(self):
+        from unittest.mock import patch
+        from tracker import telegram_configured, Error
+        import os
+        with patch.dict(os.environ, {'TELEGRAM_CHAT_ID':'123'}, clear=True):
+            with self.assertRaises(Error): telegram_configured()
+    def test_no_telegram_verification(self):
+        from unittest.mock import patch, MagicMock
+        from tracker import main
+        import os
+        with patch.dict(os.environ, {'GH_TOKEN_985':'test','GH_TOKEN_AFK':'test','TRACKER_MODE':'report'}, clear=True), patch('tracker.API'), patch('tracker.discover', return_value=([{'full_name':'test/repo','private':True}],True)), patch('tracker.billing',return_value=Decimal('0')), patch('tracker.send') as send, patch('tracker.scan') as scan:
+            main()
+            send.assert_not_called()
+            scan.assert_not_called()
+    def test_missing_afk_fails(self):
+        from unittest.mock import patch
+        from tracker import main, Error
+        import os
+        with patch.dict(os.environ, {'GH_TOKEN_985':'test'}, clear=True), patch('tracker.API'), patch('tracker.discover',return_value=([{'full_name':'test/repo','private':True}],True)), patch('tracker.billing',return_value=Decimal('0')):
+            with self.assertRaises(Error): main()

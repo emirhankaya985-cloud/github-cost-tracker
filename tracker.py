@@ -104,9 +104,20 @@ def send(msg):
     for i in range(0,len(msg),3500):
         result=request("https://api.telegram.org/bot"+token+"/sendMessage",data=urlencode({"chat_id":chat,"text":msg[i:i+3500]}).encode())
         if result.get("ok") is not True: raise Error("Telegram rejected")
+def telegram_configured():
+    token=os.getenv("TELEGRAM_BOT_TOKEN", "")
+    chat=os.getenv("TELEGRAM_CHAT_ID", "")
+    if not token and not chat: return False
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+",token) or not re.fullmatch(r"-?[0-9]+",chat): raise Error("incomplete Telegram configuration")
+    return True
+
 def main():
     mode=os.getenv("TRACKER_MODE","verify")
     if mode not in ("verify","report"): raise Error("mode")
+    notify=telegram_configured()
+    if not notify and mode=="report":
+        mode="verify"
+        print("Telegram disabled; verifying billing access only. Details are available on the private dashboard.")
     today=dt.datetime.now(TZ).date()
     month=dt.datetime.now(UTC).date()
     lines=["GitHub Cost Tracker | "+str(today)]
@@ -116,7 +127,7 @@ def main():
         token=os.getenv("GH_TOKEN_"+suffix,"")
         if not token:
             lines.append("Token eklenmedi; hesap taranmadı.")
-            if suffix=="985": good=False
+            good=False
             continue
         api=API(token)
         try:
@@ -144,11 +155,14 @@ def main():
         except Exception:
             lines.append("GitHub erişimi başarısız; veri doğrulanmadı.")
             good=False
-    send("\n".join(lines))
-    print("Telegram delivery confirmed; private details not logged.")
+    if notify:
+        send("\n".join(lines))
+        print("Telegram delivery confirmed; private details not logged.")
+    elif good:
+        print("Both accounts verified; private details not logged. Telegram disabled.")
     if not good: raise Error("incomplete")
 if __name__=="__main__":
     try: main()
     except Exception:
-        print("Tracker incomplete. Check secret configuration and private Telegram report.")
+        print("Tracker incomplete. Check account access and configured secrets.")
         sys.exit(1)
