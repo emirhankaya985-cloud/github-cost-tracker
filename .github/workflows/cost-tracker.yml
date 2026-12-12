@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   tracker:
-    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TRACKER_ENABLED == 'true')
+    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TRACKER_ENABLED != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
