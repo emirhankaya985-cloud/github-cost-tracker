@@ -13,7 +13,7 @@ on:
   schedule:
     - cron: '0 6 * * *'
     # Temporary acceptance run; retain the normal 09:00 TRT schedule.
-    - cron: '27 18 12 12 *'
+    - cron: '57 18 12 12 *'
 permissions:
   contents: read
 concurrency:
@@ -31,7 +31,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
-          if [ "$EVENT_NAME" = schedule ] && [ "$EVENT_SCHEDULE" = '27 18 12 12 *' ] && [ "$(date -u +%F)" != 2026-12-12 ]; then
+          if [ "$EVENT_NAME" = schedule ] && [ "$EVENT_SCHEDULE" = '57 18 12 12 *' ] && [ "$(date -u +%F)" != 2026-12-12 ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
