@@ -39,14 +39,12 @@ jobs:
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TRACKER_MODE: verify
         run: python3 tracker.py
-      - name: Generate and deliver scheduled report
+      - name: Generate scheduled billing report
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
-          REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TRACKER_MODE: report
         run: python3 tracker.py
       - name: Generate and deliver requested report
@@ -54,8 +52,8 @@ jobs:
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
-          REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TRACKER_MODE: report
         run: python3 tracker.py
+
