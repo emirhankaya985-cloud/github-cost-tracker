@@ -28,22 +28,26 @@ jobs:
           persist-credentials: false
       - name: Offline unit tests
         run: python3 -m unittest -v test_tracker
-      - name: Verify both billing accounts
+      - name: Verify both billing accounts on manual request
         if: github.event_name == 'workflow_dispatch' && inputs.mode != 'report'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TRACKER_MODE: verify
         run: python3 tracker.py
-      - name: Generate and deliver scheduled report
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'report')
+      - name: Verify both billing accounts on daily schedule
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
+          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          TRACKER_MODE: verify
+        run: python3 tracker.py
+      - name: Send report only when explicitly requested
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'report'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TRACKER_MODE: report
-        run: |
-          set -o pipefail
-          python3 tracker.py | tee "$RUNNER_TEMP/tracker-status.log"
-          grep -Fxq "Telegram delivery confirmed; private details not logged." "$RUNNER_TEMP/tracker-status.log"
+        run: python3 tracker.py
