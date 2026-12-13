@@ -164,6 +164,19 @@ def section(owner,y,m,product,records,history):
         out+='<h2>Aylık trend</h2>'+chart([(label,v["grossAmount"] if v else None) for label,v in trend])
         out+=table(["Ay","Brüt","İndirim","Net"],[(label,*[cash(v[k] if v else None) for k in FIELDS]) for label,v in trend])
     return out+'<p class="muted">Kesin kalan Compute ve Storage kotası bu API’den doğrulanamıyor. İndirimler public kullanım ve diğer dahil hakları birlikte içerebilir.</p></section>'
+def scheduled_section():
+    from report_store import latest_report
+    title='<section><h2>Zamanlanmış rapor</h2>'
+    try:
+        record=latest_report()
+        if not record: return title+'<p class="warn">Henüz zamanlanmış rapor kaydedilmedi.</p></section>'
+        day,generated,run_id,attempt,sha,body=record
+        today=dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date()
+        state='Güncel' if day==today else 'Eski rapor · yeni çalışma doğrulanmadı'
+        return title+'<p>'+esc(state)+' · '+esc(day)+' · '+esc(generated.isoformat())+' · Run '+esc(run_id)+' / '+esc(attempt)+' · Commit '+esc(sha)+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(body)+'</pre></section>'
+    except Exception:
+        return title+'<p class="warn">Zamanlanmış rapor deposu doğrulanamadı.</p></section>'
+
 def application(env,start):
     path=env.get("PATH_INFO","/")
     if path=="/health": return reply(start,"200 OK","OK")
@@ -181,9 +194,10 @@ def application(env,start):
     if path not in ("/","/integration/985") or method!="GET": return reply(start,"404 Not Found","Not found")
     if not embedded and not authorized(env): return reply(start,"200 OK",login_page())
     logout='' if embedded else '<form method="post" action="/logout" style="justify-content:end"><button type="submit">Çıkış yap</button></form>'
+    scheduled='' if embedded else scheduled_section()
     if os.getenv("DASHBOARD_MODE")=="snapshot":
         from snapshot import render_snapshot
-        try: return reply(start,"200 OK",shell(render_snapshot(env)+logout))
+        try: return reply(start,"200 OK",shell(render_snapshot(env)+scheduled+logout))
         except (ValueError, KeyError, TypeError): return reply(start,"503 Service Unavailable","Snapshot not configured")
     now=dt.datetime.now(UTC)
     q=parse_qs(env.get("QUERY_STRING","")[:500])
@@ -210,4 +224,4 @@ def application(env,start):
         else: out+='<p class="warn">İki hesap toplamı eksik veri nedeniyle gösterilmiyor.</p>'
     for s,o in accounts: out+=section(o,y,m,product,{(yy,mm):records[(s,yy,mm)] for yy,mm in dates},history)
     out+='<footer>Kaynak: GitHub Enhanced Billing REST API. Kısa süreli bellek önbelleği. Arka plan işi, veritabanı ve keep-alive yok.</footer>'
-    return reply(start,"200 OK",shell(out+logout))
+    return reply(start,"200 OK",shell(out+scheduled+logout))

@@ -4,6 +4,7 @@ from decimal import Decimal
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
+from report_store import save_report
 
 TZ=ZoneInfo("Europe/Istanbul")
 UTC=dt.timezone.utc
@@ -116,8 +117,7 @@ def main():
     if mode not in ("verify","report"): raise Error("mode")
     notify=mode=="report" and telegram_configured()
     if not notify and mode=="report":
-        mode="verify"
-        print("Telegram disabled; verifying billing access only. Details are available on the private dashboard.")
+        print("Telegram disabled; generating full report without notification.")
     today=dt.datetime.now(TZ).date()
     month=dt.datetime.now(UTC).date()
     lines=["GitHub Cost Tracker | "+str(today)]
@@ -155,12 +155,19 @@ def main():
         except Exception:
             lines.append("GitHub erişimi başarısız; veri doğrulanmadı.")
             good=False
-    if notify:
-        send("\n".join(lines))
-        print("Telegram delivery confirmed; private details not logged.")
-    elif good:
-        print("Both accounts verified; private details not logged. No notification sent.")
     if not good: raise Error("incomplete")
+    if mode=="report":
+        report="\n".join(lines)
+        if os.getenv("GITHUB_EVENT_NAME")=="schedule":
+            save_report(today, report, os.getenv("GITHUB_RUN_ID",""), os.getenv("GITHUB_RUN_ATTEMPT",""), os.getenv("GITHUB_SHA",""))
+            print("Scheduled report stored; both accounts verified; private details not logged.")
+        if notify:
+            send(report)
+            print("Telegram delivery confirmed; private details not logged.")
+        elif os.getenv("GITHUB_EVENT_NAME")!="schedule":
+            print("Full report generated; private details not logged. No notification sent.")
+    else:
+        print("Both accounts verified; private details not logged. No notification sent.")
 if __name__=="__main__":
     try: main()
     except Exception:

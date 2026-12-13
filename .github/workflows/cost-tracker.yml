@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Offline unit tests
-        run: python3 -m unittest -v test_tracker
+        run: python3 -m unittest -v test_tracker test_dashboard
       - name: Verify both billing accounts on manual request
         if: github.event_name == 'workflow_dispatch' && inputs.mode != 'report'
         env:
@@ -35,19 +35,16 @@ jobs:
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TRACKER_MODE: verify
         run: python3 tracker.py
-      - name: Verify both billing accounts on daily schedule
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
-          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
-          TRACKER_MODE: verify
-        run: python3 tracker.py
-      - name: Send report only when explicitly requested
-        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'report'
+      - name: Install report dependencies
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'report')
+        run: python3 -m pip install -r requirements.txt
+      - name: Generate and deliver scheduled report
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'report')
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TRACKER_MODE: report
         run: python3 tracker.py
