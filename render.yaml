@@ -10,5 +10,7 @@ services:
     envVars:
       - key: GH_TOKEN_985
         sync: false
+      - key: GH_TOKEN_AFK
+        sync: false
       - key: DASHBOARD_PASSWORD
         generateValue: true
