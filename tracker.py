@@ -121,7 +121,7 @@ def main():
     lines=["GitHub Cost Tracker | "+str(today)]
     good=True
     for suffix,owner in ACCOUNTS:
-        lines.append("\\n"+owner)
+        lines.append("\n"+owner)
         token=os.getenv("GH_TOKEN_"+suffix,"")
         if not token:
             lines.append("Token eklenmedi; hesap taranmadı.")
@@ -153,7 +153,7 @@ def main():
         except Exception:
             lines.append("GitHub erişimi başarısız; veri doğrulanmadı.")
             good=False
-    report="\\n".join(lines)
+    report="\n".join(lines)
     if mode=="report":
         if good:
             save_report(today,report)
