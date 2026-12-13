@@ -1,8 +1,5 @@
 name: GitHub Cost Tracker
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/cost-tracker.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -24,29 +21,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   tracker:
-    if: >-
-      github.repository == 'emirhankaya985-cloud/github-cost-tracker' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || vars.TRACKER_ENABLED != 'false') &&
-      (github.event_name != 'push' || startsWith(github.event.head_commit.message, 'Verify both billing accounts now [cost-one-shot-20261213T1712Z]'))
+    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TRACKER_ENABLED != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
-      - name: Expire one-shot push verification
-        if: github.event_name == 'push'
-        run: |
-          now=$(date -u +%s)
-          if (( now > 1797182940 )); then
-            echo 'One-shot verification expired; no billing credentials used.'
-            exit 1
-          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Offline unit tests
         run: python3 -m unittest -v test_tracker
       - name: Verify both billing accounts
-        if: github.event_name != 'workflow_dispatch' || inputs.mode != 'report'
+        if: github.event_name == 'schedule' || inputs.mode != 'report'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
