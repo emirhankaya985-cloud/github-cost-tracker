@@ -3,7 +3,7 @@ services:
     name: github-cost-tracker
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt && python -m unittest -v test_tracker test_dashboard
+    buildCommand: pip install -r requirements.txt && python -m unittest -v test_tracker test_dashboard test_report_store
     startCommand: gunicorn --workers 1 --threads 2 --timeout 180 --bind 0.0.0.0:$PORT dashboard:application
     healthCheckPath: /health
     autoDeployTrigger: off
@@ -11,6 +11,8 @@ services:
       - key: GH_TOKEN_985
         sync: false
       - key: GH_TOKEN_AFK
+        sync: false
+      - key: REPORT_DATABASE_URL
         sync: false
       - key: DASHBOARD_PASSWORD
         generateValue: true
