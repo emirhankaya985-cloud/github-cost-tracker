@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify access or send full report
+        description: Verify billing access or explicitly send a Telegram report
         required: true
         type: choice
         default: verify
@@ -12,8 +12,6 @@ on:
           - report
   schedule:
     - cron: '0 6 * * *'
-    # Temporary 13 Dec acceptance run; verification only, removed after the scheduled run.
-    - cron: '10 17 13 12 *'
 permissions:
   contents: read
 concurrency:
@@ -31,10 +29,18 @@ jobs:
       - name: Offline unit tests
         run: python3 -m unittest -v test_tracker
       - name: Verify both billing accounts
+        if: github.event_name == 'schedule' || inputs.mode != 'report'
+        env:
+          GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
+          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          TRACKER_MODE: verify
+        run: python3 tracker.py
+      - name: Send explicitly requested Telegram report
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'report'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TRACKER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'schedule' && github.event.schedule == '10 17 13 12 *' && 'verify' || 'report') }}
+          TRACKER_MODE: report
         run: python3 tracker.py
