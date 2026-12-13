@@ -45,6 +45,28 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(status,["200 OK"]); self.assertIn(b"GitHub Cost Tracker",body[0])
 
 
+    def test_authenticated_both_account_refresh_uses_billing_api(self):
+        from dashboard import ACCOUNTS, CACHE
+        owners=dict(ACCOUNTS)
+        class FakeAPI:
+            def __init__(self, token):
+                self.owner=owners[token]
+            def get(self,path,**params):
+                if path == "/user":
+                    return {"login":self.owner}
+                if path != "/users/"+self.owner+"/settings/billing/usage":
+                    raise AssertionError(path)
+                return {"usageItems":[sample(date=f"{params['year']}-{params['month']:02d}-01",repositoryName=self.owner+"/repo")]}
+        env={"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"live","GH_TOKEN_985":"985","GH_TOKEN_AFK":"AFK"}
+        with patch.dict(os.environ,env,clear=True),patch("dashboard.API",FakeAPI),patch.dict(CACHE,{},clear=True):
+            status=[]
+            body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"account=both&month=2026-11&refresh=1","HTTP_COOKIE":COOKIE+"="+issue_session()},lambda s,h:status.append(s))[0].decode()
+            self.assertEqual(status,["200 OK"])
+            self.assertIn("İki hesap net",body)
+            self.assertNotIn("İki hesap toplamı eksik",body)
+            self.assertTrue(all(owner in body for owner in owners.values()))
+            self.assertEqual(set(CACHE),{(suffix,2026,m) for suffix in owners for m in (10,11)})
+
     def test_snapshot_never_calls_github(self):
         import json
         fixture={"2025-11":{"gross":"10","discount":"10","net":"0","compute":"1","storage":"0.1","repos":{"sample":"10"}}}

@@ -114,7 +114,7 @@ def telegram_configured():
 def main():
     mode=os.getenv("TRACKER_MODE","verify")
     if mode not in ("verify","report"): raise Error("mode")
-    notify=telegram_configured()
+    notify=mode=="report" and telegram_configured()
     if not notify and mode=="report":
         mode="verify"
         print("Telegram disabled; verifying billing access only. Details are available on the private dashboard.")
@@ -159,7 +159,7 @@ def main():
         send("\n".join(lines))
         print("Telegram delivery confirmed; private details not logged.")
     elif good:
-        print("Both accounts verified; private details not logged. Telegram disabled.")
+        print("Both accounts verified; private details not logged. No notification sent.")
     if not good: raise Error("incomplete")
 if __name__=="__main__":
     try: main()
