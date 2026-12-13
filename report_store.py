@@ -4,20 +4,22 @@ from datetime import date
 class ReportStoreError(RuntimeError):
     pass
 
-def _connect():
-    url=os.getenv("REPORT_DATABASE_URL","")
+def _connect(env_name):
+    url=os.getenv(env_name,"")
     if not url:
-        raise ReportStoreError("REPORT_DATABASE_URL is not configured")
+        raise ReportStoreError(env_name+" is not configured")
     try:
         import psycopg
         return psycopg.connect(url,connect_timeout=10,sslmode="require")
     except ImportError as exc:
         raise ReportStoreError("psycopg is unavailable") from exc
 
-def save_report(report_date,report):
+def save_report(report_date,report,source="scheduled"):
+    if source!="scheduled":
+        raise ReportStoreError("only scheduled reports may be persisted")
     if isinstance(report_date,date):
         report_date=report_date.isoformat()
-    with _connect() as conn:
+    with _connect("REPORT_DATABASE_WRITE_URL") as conn:
         conn.execute(
             "INSERT INTO cost_tracker_reports (report_date,generated_at,report) "
             "VALUES (%s,now(),%s) "
@@ -26,7 +28,7 @@ def save_report(report_date,report):
         )
 
 def latest_report():
-    with _connect() as conn:
+    with _connect("REPORT_DATABASE_READ_URL") as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT report_date,generated_at,report "
@@ -40,3 +42,4 @@ def latest_report():
         "generated_at":row[1].isoformat(),
         "report":row[2],
     }
+
