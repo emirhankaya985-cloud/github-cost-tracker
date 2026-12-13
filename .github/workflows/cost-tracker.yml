@@ -12,6 +12,8 @@ on:
           - report
   schedule:
     - cron: '0 6 * * *'
+    # Temporary 13 Dec acceptance run; verification only, removed after the scheduled run.
+    - cron: '10 17 13 12 *'
 permissions:
   contents: read
 concurrency:
@@ -34,5 +36,5 @@ jobs:
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TRACKER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'report' }}
+          TRACKER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'schedule' && github.event.schedule == '10 17 13 12 *' && 'verify' || 'report') }}
         run: python3 tracker.py
