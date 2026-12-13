@@ -36,14 +36,18 @@ class TelegramOptionalTests(unittest.TestCase):
         import os
         with patch.dict(os.environ, {'TELEGRAM_CHAT_ID':'123'}, clear=True):
             with self.assertRaises(Error): telegram_configured()
-    def test_no_telegram_verification(self):
-        from unittest.mock import patch, MagicMock
+    def test_no_telegram_report_is_stored(self):
+        from unittest.mock import patch
         from tracker import main
         import os
-        with patch.dict(os.environ, {'GH_TOKEN_985':'test','GH_TOKEN_AFK':'test','TRACKER_MODE':'report'}, clear=True), patch('tracker.API'), patch('tracker.discover', return_value=([{'full_name':'test/repo','private':True}],True)), patch('tracker.billing',return_value=Decimal('0')), patch('tracker.send') as send, patch('tracker.scan') as scan:
+        with patch.dict(os.environ, {'GH_TOKEN_985':'test','GH_TOKEN_AFK':'test','TRACKER_MODE':'report'}, clear=True), patch('tracker.API'), patch('tracker.discover', return_value=([{'full_name':'test/repo','private':True}],True)), patch('tracker.billing',return_value=Decimal('0')), patch('tracker.send') as send, patch('tracker.scan',return_value=(0,0,0,0,0,0,0,1,0)) as scan, patch('tracker.save_report') as save, patch('builtins.print') as log:
             main()
             send.assert_not_called()
-            scan.assert_not_called()
+            self.assertGreaterEqual(scan.call_count,2)
+            save.assert_called_once()
+            self.assertTrue(any("Scheduled report saved to private dashboard." in str(call) for call in log.call_args_list))
+            self.assertTrue(any("Telegram not configured" in str(call) for call in log.call_args_list))
+
     def test_verify_ignores_any_telegram_configuration(self):
         from unittest.mock import patch
         from tracker import main
@@ -62,10 +66,12 @@ class TelegramOptionalTests(unittest.TestCase):
         from unittest.mock import patch
         from tracker import main
         import os
-        with patch.dict(os.environ, {'GH_TOKEN_985':'fake-985','GH_TOKEN_AFK':'fake-afk','TRACKER_MODE':'report','TELEGRAM_CHAT_ID':'123','TELEGRAM_BOT_TOKEN':'123:fake'}, clear=True), patch('tracker.API'), patch('tracker.discover', return_value=([{'full_name':'test/repo','private':True}],True)), patch('tracker.billing',return_value=Decimal('0')), patch('tracker.send') as send, patch('tracker.scan',return_value=(0,0,0,0,0,0,0,1,0)) as scan:
+        with patch.dict(os.environ, {'GH_TOKEN_985':'fake-985','GH_TOKEN_AFK':'fake-afk','TRACKER_MODE':'report','TELEGRAM_CHAT_ID':'123','TELEGRAM_BOT_TOKEN':'123:fake'}, clear=True), patch('tracker.API'), patch('tracker.discover', return_value=([{'full_name':'test/repo','private':True}],True)), patch('tracker.billing',return_value=Decimal('0')), patch('tracker.send') as send, patch('tracker.scan',return_value=(0,0,0,0,0,0,0,1,0)) as scan, patch('tracker.save_report') as save:
             main()
             send.assert_called_once()
+            save.assert_called_once()
             self.assertGreaterEqual(scan.call_count,2)
+
     def test_missing_afk_fails(self):
         from unittest.mock import patch
         from tracker import main, Error

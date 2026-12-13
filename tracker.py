@@ -4,6 +4,7 @@ from decimal import Decimal
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
+from report_store import save_report
 
 TZ=ZoneInfo("Europe/Istanbul")
 UTC=dt.timezone.utc
@@ -115,9 +116,6 @@ def main():
     mode=os.getenv("TRACKER_MODE","verify")
     if mode not in ("verify","report"): raise Error("mode")
     notify=mode=="report" and telegram_configured()
-    if not notify and mode=="report":
-        mode="verify"
-        print("Telegram disabled; verifying billing access only. Details are available on the private dashboard.")
     today=dt.datetime.now(TZ).date()
     month=dt.datetime.now(UTC).date()
     lines=["GitHub Cost Tracker | "+str(today)]
@@ -155,9 +153,18 @@ def main():
         except Exception:
             lines.append("GitHub erişimi başarısız; veri doğrulanmadı.")
             good=False
-    if notify:
-        send("\n".join(lines))
-        print("Telegram delivery confirmed; private details not logged.")
+    report="\n".join(lines)
+    if mode=="report":
+        if good:
+            save_report(today,report)
+            print("Scheduled report saved to private dashboard.")
+            if notify:
+                send(report)
+                print("Telegram delivery confirmed; private details not logged.")
+            else:
+                print("Telegram not configured; report is available on the private dashboard.")
+        else:
+            print("Scheduled report not saved because billing data is incomplete.")
     elif good:
         print("Both accounts verified; private details not logged. No notification sent.")
     if not good: raise Error("incomplete")
