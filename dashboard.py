@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from urllib.parse import parse_qs
 from tracker import API, ACCOUNTS, UTC
+from report_store import latest_report as fetch_latest_report
 ZERO=Decimal(0)
 FIELDS=("grossAmount","discountAmount","netAmount")
 CACHE={}
@@ -164,6 +165,16 @@ def section(owner,y,m,product,records,history):
         out+='<h2>Aylık trend</h2>'+chart([(label,v["grossAmount"] if v else None) for label,v in trend])
         out+=table(["Ay","Brüt","İndirim","Net"],[(label,*[cash(v[k] if v else None) for k in FIELDS]) for label,v in trend])
     return out+'<p class="muted">Kesin kalan Compute ve Storage kotası bu API’den doğrulanamıyor. İndirimler public kullanım ve diğer dahil hakları birlikte içerebilir.</p></section>'
+def latest_report_panel():
+    if not os.getenv("REPORT_DATABASE_URL"):
+        return '<section><h2>Son zamanlanmış tam rapor</h2><p class="warn">Rapor deposu bağlantısı ayarlanmamış.</p></section>'
+    try:
+        report=fetch_latest_report()
+    except Exception:
+        return '<section><h2>Son zamanlanmış tam rapor</h2><p class="warn">Rapor deposu okunamadı.</p></section>'
+    if report is None:
+        return '<section><h2>Son zamanlanmış tam rapor</h2><p class="muted">Henüz zamanlanmış rapor kaydı yok.</p></section>'
+    return '<section><h2>Son zamanlanmış tam rapor</h2><p class="muted">Rapor tarihi: '+esc(report["report_date"])+' · Oluşturulma: '+esc(report["generated_at"])+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto">'+esc(report["report"])+'</pre></section>'
 def application(env,start):
     path=env.get("PATH_INFO","/")
     if path=="/health": return reply(start,"200 OK","OK")
@@ -198,6 +209,7 @@ def application(env,start):
     dates=months(y,m,history); accounts=[(s,o) for s,o in ACCOUNTS if chosen in (s,"both")]
     out='<header><div><small>GITHUB · ÖZEL PANEL</small><h1>GitHub Cost Tracker</h1><small>Gerçek kullanım, indirim ve maliyet analizi</small></div><a href="https://github.com/settings/billing" target="_blank" rel="noopener">GitHub faturalandırma ↗</a></header>'
     out+='<form method="get"><label>Hesap<select name="account">'+options([("985","985"),("AFK","AFK"),("both","İkisi")],chosen)+'</select></label><label>Ay<input type="month" name="month" value="'+f"{y}-{m:02d}"+'" max="'+f"{now.year}-{now.month:02d}"+'" required></label><label>Ürün<select name="product">'+options([("Actions","Actions"),("all","Tüm ürünler")],product)+'</select></label><label>Geçmiş<select name="history">'+options([("2","2 ay"),("6","6 ay"),("12","12 ay")],str(history))+'</select></label><button>Göster</button><button name="refresh" value="1">Verileri yenile</button></form><p class="muted">Otomatik yenileme yok. Yalnız yetkili sayfa isteğinde sorgu yapılır.</p>'
+    out+=latest_report_panel()
     with ThreadPoolExecutor(max_workers=4) as pool:
         tasks={(s,yy,mm):pool.submit(fetch_month,s,o,yy,mm,get("refresh","")=="1") for s,o in accounts for yy,mm in dates}
         records={k:f.result() for k,f in tasks.items()}
