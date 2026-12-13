@@ -162,3 +162,14 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(b"GitHub Cost Tracker",body)
             self.assertNotIn(b'action="/logout"',body)
             self.assertTrue(f.called)
+
+    def test_scheduled_report_private(self):
+        import datetime as dt
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"live"},clear=True),patch("report_store.latest_report",return_value=(dt.date(2026,12,13),dt.datetime(2026,12,13,tzinfo=dt.timezone.utc),"123",1,"abc","PRIVATE REPORT <script>")) as load,patch("dashboard.fetch_month",return_value=([],None,False)):
+            env={"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"month=2025-11"}
+            body=application(env,lambda s,h:None)[0]
+            self.assertNotIn(b"PRIVATE REPORT",body)
+            load.assert_not_called()
+            body=application(dict(env,HTTP_COOKIE=COOKIE+"="+issue_session()),lambda s,h:None)[0]
+            self.assertIn(b"PRIVATE REPORT &lt;script&gt;",body)
+            self.assertNotIn(b"PRIVATE REPORT <script>",body)
