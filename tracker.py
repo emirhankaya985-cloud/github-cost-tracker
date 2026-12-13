@@ -4,6 +4,7 @@ from decimal import Decimal
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
+from collections import defaultdict
 from report_store import save_report
 
 TZ=ZoneInfo("Europe/Istanbul")
@@ -65,6 +66,162 @@ def billing(api,owner,month):
         if not isinstance(rows,list): return None
         return sum((Decimal(str(r["netAmount"])) for r in rows if str(r.get("product","")).lower()=="actions"),Decimal(0))
     except Exception: return None
+
+def month_starts(today, count=24):
+    y,m=today.year,today.month
+    out=[]
+    for _ in range(count):
+        out.append(dt.date(y,m,1))
+        y,m=(y-1,12) if m==1 else (y,m-1)
+    return list(reversed(out))
+
+def billing_rows(api,owner,today):
+    rows=[]
+    for month in month_starts(today):
+        response=api.get("/users/"+owner+"/settings/billing/usage",year=month.year,month=month.month)
+        items=response.get("usageItems")
+        if not isinstance(items,list): raise Error("billing response")
+        # Each calendar month is fetched once; overlapping windows are derived
+        # from this canonical set and are never added together.
+        rows.extend(items)
+    return rows
+
+def _row_date(row):
+    try: return dt.date.fromisoformat(str(row["date"])[:10])
+    except (KeyError,ValueError,TypeError): raise Error("billing row date")
+
+def _money(row):
+    try: values={k:Decimal(str(row[k])) for k in ("grossAmount","discountAmount","netAmount")}
+    except (KeyError,ValueError,TypeError): raise Error("billing row amount")
+    if not all(v.is_finite() for v in values.values()): raise Error("billing row amount")
+    return values
+
+def _month_shift(day,months):
+    idx=day.year*12+day.month-1+months
+    return dt.date(idx//12,idx%12+1,1)
+
+def summarize_usage(rows,owner,repos,start,end):
+    """Aggregate Actions usage for [start,end); unavailable is never zero."""
+    repo_map={}
+    name_counts={}
+    for repo in repos:
+        name=str(repo.get("name","")).casefold()
+        name_counts[name]=name_counts.get(name,0)+1
+    for repo in repos:
+        full=str(repo.get("full_name","")).casefold()
+        name=str(repo.get("name","")).casefold()
+        if full: repo_map[full]=repo
+        if name and name_counts[name]==1: repo_map[name]=repo
+    totals={k:Decimal(0) for k in ("grossAmount","discountAmount","netAmount")}
+    qty=defaultdict(Decimal)
+    repos_out={}
+    row_count=0
+    seen_ids=set()
+    for row in rows:
+        if str(row.get("product","")).casefold()!="actions": continue
+        day=_row_date(row)
+        if not (start<=day<end): continue
+        rid=row.get("id") or row.get("usageItemId")
+        if rid is not None:
+            rid=str(rid)
+            if rid in seen_ids: continue
+            seen_ids.add(rid)
+        values=_money(row)
+        row_count+=1
+        for k,v in values.items(): totals[k]+=v
+        if row.get("quantity") is not None:
+            unit=str(row.get("unitType") or "unknown")
+            try: amount=Decimal(str(row["quantity"]))
+            except Exception: raise Error("billing row quantity")
+            if not amount.is_finite(): raise Error("billing row quantity")
+            qty[unit]+=amount
+        raw=str(row.get("repositoryName") or "").strip()
+        key=raw.casefold()
+        if key in repo_map: repo=repo_map[key]
+        elif "/" in key and key.rsplit("/",1)[-1] in repo_map:
+            candidate=repo_map[key.rsplit("/",1)[-1]]
+            repo=candidate if key.startswith(owner.casefold()+"/") else None
+        else: repo=repo_map.get(key)
+        label=str(repo.get("full_name")) if repo else (raw or "Depo bilgisi yok")
+        visibility=("private" if repo["private"] else "public") if repo else "unmapped"
+        bucket=repos_out.setdefault(label,{"visibility":visibility,"grossAmount":Decimal(0),"discountAmount":Decimal(0),"netAmount":Decimal(0),"rows":0})
+        bucket["rows"]+=1
+        for k,v in values.items(): bucket[k]+=v
+    if totals["grossAmount"]-totals["discountAmount"]!=totals["netAmount"]: raise Error("billing amount mismatch")
+    return {"available":True,"period":{"start":start.isoformat(),"end_exclusive":end.isoformat()},
+            "grossAmount":totals["grossAmount"],"discountAmount":totals["discountAmount"],
+            "netAmount":totals["netAmount"],"quantity":dict(qty),"rows":row_count,
+            "repositories":repos_out}
+
+def account_report(api,owner,today):
+    repos,complete=discover(api,owner)
+    if not complete: raise Error("repository inventory incomplete")
+    rows=billing_rows(api,owner,today)
+    # Billing usage dates are UTC; exclude today's still-open UTC day.
+    end=dt.datetime.now(UTC).date()
+    month_start=end.replace(day=1)
+    windows={
+        "daily_previous_complete_utc_day":(end-dt.timedelta(days=1),end),
+        "weekly_previous_7_complete_utc_days":(end-dt.timedelta(days=7),end),
+        "month_to_date":(month_start,end),
+        "rolling_3_months":(_month_shift(month_start,-2),end),
+        "rolling_1_year":(end-dt.timedelta(days=365),end),
+        "cumulative_api_window_24_months":(month_starts(end,24)[0],end),
+    }
+    result={}
+    for name,(start,stop) in windows.items():
+        result[name]=summarize_usage(rows,owner,repos,start,stop)
+        result[name]["period"]["end_inclusive"]=(stop-dt.timedelta(days=1)).isoformat()
+    return {"status":"complete","owner":owner,
+            "repository_inventory":{"count":len(repos),"public":sum(not r.get("private") for r in repos),"private":sum(bool(r.get("private")) for r in repos)},
+            "windows":result,
+            "finalized_invoice":"Not provided by the usageItems endpoint; these are usage amounts, not a finalized invoice."}
+
+def _json_default(value):
+    if isinstance(value,(Decimal,dt.date,dt.datetime)): return str(value)
+    raise TypeError(type(value).__name__)
+
+def build_billing_report(today=None):
+    today=today or dt.datetime.now(TZ).date()
+    accounts={}
+    errors=[]
+    for suffix,owner in ACCOUNTS:
+        token=os.getenv("GH_TOKEN_"+suffix,"")
+        if not token:
+            accounts[suffix]={"status":"unavailable","error":"Token not configured; amounts unavailable"}
+            errors.append(owner)
+            continue
+        try:
+            api=API(token)
+            if api.get("/user").get("login","").casefold()!=owner.casefold(): raise Error("token identity mismatch")
+            accounts[suffix]=account_report(api,owner,today)
+        except Exception:
+            accounts[suffix]={"status":"unavailable","error":"Official billing or repository data unavailable; amounts are not zero"}
+            errors.append(owner)
+    return {"report_date":today.isoformat(),
+            "source":"scheduled" if os.getenv("GITHUB_EVENT_NAME")=="schedule" else "manual",
+            "status":"complete" if not errors else "incomplete",
+            "accounts":accounts,
+            "scope":"Official GitHub Billing usageItems; Actions product; gross, discount and net values; no estimated runner costs.",
+            "finalized_invoice":"Unavailable from this usage endpoint; net usage is not a finalized invoice."}
+
+def report_text(report):
+    lines=["GitHub Cost Tracker — "+report["report_date"]+" — "+report["source"]+" — "+report["status"]]
+    for suffix,owner in ACCOUNTS:
+        account=report["accounts"].get(suffix,{})
+        lines.append("\n"+owner)
+        if account.get("status")!="complete":
+            lines.append(account.get("error","Billing data unavailable"))
+            continue
+        inventory=account["repository_inventory"]
+        lines.append("Depolar: "+str(inventory["count"])+" ("+str(inventory["public"])+" public, "+str(inventory["private"])+" private)")
+        for name,item in account["windows"].items():
+            lines.append(name+": brüt $"+str(item["grossAmount"])+", indirim $"+str(item["discountAmount"])+", net kullanım $"+str(item["netAmount"])+" (satır "+str(item["rows"])+")")
+            lines.append("  Depolar: "+json.dumps(item["repositories"],ensure_ascii=False,default=_json_default,sort_keys=True))
+        lines.append(account["finalized_invoice"])
+    lines.append(report["finalized_invoice"])
+    return "\n".join(lines)
+
 def scan(api,repos,start,end):
     a,b=midnight(start),midnight(end)
     window=(a-dt.timedelta(days=7)).isoformat().replace("+00:00","Z")+".."+b.isoformat().replace("+00:00","Z")
@@ -112,64 +269,41 @@ def telegram_configured():
     if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+",token) or not re.fullmatch(r"-?[0-9]+",chat): raise Error("incomplete Telegram configuration")
     return True
 
+
 def main():
     mode=os.getenv("TRACKER_MODE","verify")
     if mode not in ("verify","report"): raise Error("mode")
-    notify=mode=="report" and telegram_configured()
     today=dt.datetime.now(TZ).date()
-    month=dt.datetime.now(UTC).date()
-    lines=["GitHub Cost Tracker | "+str(today)]
-    good=True
-    for suffix,owner in ACCOUNTS:
-        lines.append("\n"+owner)
-        token=os.getenv("GH_TOKEN_"+suffix,"")
-        if not token:
-            lines.append("Token eklenmedi; hesap taranmadı.")
-            good=False
-            continue
-        api=API(token)
-        try:
-            repos,full=discover(api,owner)
-            n=sum(not r.get("private") for r in repos)
-            lines.append(f"Kimlik doğrulandı. Erişilen depo: {len(repos)} ({n} public, {len(repos)-n} private).")
-            if not full or not repos: good=False; lines.append("Depo listesi eksik.")
-            probe=next((r for r in repos if r.get("private")),repos[0] if repos else None)
-            if probe:
-                api.get("/repos/"+probe["full_name"]+"/actions/runs",per_page=1)
-                lines.append("Actions okuma: başarılı.")
-            net=billing(api,owner,month)
-            if net is None: good=False; lines.append("Resmi Actions net kullanım: doğrulanamadı.")
-            else:
-                lines.append(f"UTC ayı {month:%Y-%m} resmi Actions net kullanım: {net:.3f} USD"+(" | ÜCRETLİ KULLANIM UYARISI" if net>0 else ""))
-            lines.append("Kesin kalan kota: doğrulanamadı. Net kullanım, kesin fatura veya kota değildir.")
-            if mode=="report":
-                for title,a,b in periods(today):
-                    pub,prv,k,u,s,f,p,c,e=scan(api,repos,a,b)
-                    lines.append(f"{title} {a} – {b-dt.timedelta(days=1)} | Public tahmini tasarruf {pub:.3f} USD | Private tahmini brüt {prv:.3f} USD")
-                    lines.append(f"İş: {k} fiyatlandı, {u} belirsiz, {s} başarılı, {f} başarısız, {p} devam ediyor. Depo kapsamı {c}/{len(repos)}, hata {e}.")
-                    if e or u or not full: lines.append("KISMİ TAHMİN; eksik veri sıfır kabul edilmedi.")
-                    if e: good=False
-                lines.append("Güncel görünürlük, standart runner fiyatı, iş bitiş tarihi; 7 günlük lookback. Faturadan ayrı.")
-        except Exception:
-            lines.append("GitHub erişimi başarısız; veri doğrulanmadı.")
-            good=False
-    report="\n".join(lines)
-    if mode=="report":
-        if good:
-            save_report(today,report)
-            print("Scheduled report saved to private dashboard.")
-            if notify:
-                send(report)
-                print("Telegram delivery confirmed; private details not logged.")
-            else:
-                print("Telegram not configured; report is available on the private dashboard.")
+    if mode=="verify":
+        for suffix,owner in ACCOUNTS:
+            token=os.getenv("GH_TOKEN_"+suffix,"")
+            if not token: raise Error("missing account token")
+            api=API(token)
+            if api.get("/user").get("login","").casefold()!=owner.casefold(): raise Error("token identity mismatch")
+            rows=api.get("/users/"+owner+"/settings/billing/usage",year=dt.datetime.now(UTC).year,month=dt.datetime.now(UTC).month).get("usageItems")
+            if not isinstance(rows,list): raise Error("billing unavailable")
+        print("Both official billing APIs responded; this is an access check, not a report.")
+        return
+    report=build_billing_report(today)
+    body=report_text(report)
+    if os.getenv("GITHUB_EVENT_NAME")=="schedule":
+        # Only scheduled runs persist; manual dispatch cannot replace a scheduled row.
+        if report["status"]=="complete":
+            save_report(today,body,source="scheduled")
+            print("Scheduled report saved privately for "+today.isoformat()+".")
         else:
-            print("Scheduled report not saved because billing data is incomplete.")
-    elif good:
-        print("Both accounts verified; private details not logged. No notification sent.")
-    if not good: raise Error("incomplete")
+            print("Scheduled report not saved: one or more account datasets are unavailable.")
+    elif report["status"]=="complete" and telegram_configured():
+        # Preserve the explicit manual Telegram path; scheduled runs never call it.
+        send(body)
+        print("Manual report generated and delivered; private details are not logged.")
+    else:
+        print("Manual report was not persisted or delivered; private details are not logged.")
+    if report["status"]!="complete": raise Error("one or more account datasets unavailable")
+
 if __name__=="__main__":
     try: main()
     except Exception:
         print("Tracker incomplete. Check account access and configured secrets.")
         sys.exit(1)
+

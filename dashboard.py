@@ -166,7 +166,7 @@ def section(owner,y,m,product,records,history):
         out+=table(["Ay","Brüt","İndirim","Net"],[(label,*[cash(v[k] if v else None) for k in FIELDS]) for label,v in trend])
     return out+'<p class="muted">Kesin kalan Compute ve Storage kotası bu API’den doğrulanamıyor. İndirimler public kullanım ve diğer dahil hakları birlikte içerebilir.</p></section>'
 def latest_report_panel():
-    if not os.getenv("REPORT_DATABASE_URL"):
+    if not os.getenv("REPORT_DATABASE_READ_URL"):
         return '<section><h2>Son zamanlanmış tam rapor</h2><p class="warn">Rapor deposu bağlantısı ayarlanmamış.</p></section>'
     try:
         report=fetch_latest_report()
@@ -221,5 +221,6 @@ def application(env,start):
             out+='<div class="grid">'+card("İki hesap brüt",cash(sums["grossAmount"]))+card("İki hesap indirim",cash(sums["discountAmount"]),cls="green")+card("İki hesap net",cash(sums["netAmount"]))+'</div>'
         else: out+='<p class="warn">İki hesap toplamı eksik veri nedeniyle gösterilmiyor.</p>'
     for s,o in accounts: out+=section(o,y,m,product,{(yy,mm):records[(s,yy,mm)] for yy,mm in dates},history)
-    out+='<footer>Kaynak: GitHub Enhanced Billing REST API. Kısa süreli bellek önbelleği. Arka plan işi, veritabanı ve keep-alive yok.</footer>'
+    out+='<footer>Kaynak: GitHub Enhanced Billing REST API. Kısa süreli bellek önbelleği; son planlı rapor Neon’dan okunur.</footer>'
     return reply(start,"200 OK",shell(out+logout))
+
