@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify billing access or explicitly send a Telegram report
+        description: Verify access or generate and deliver a full report
         required: true
         type: choice
         default: verify
@@ -26,8 +26,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install runtime dependencies
+        run: python3 -m pip install -r requirements.txt
       - name: Offline unit tests
-        run: python3 -m unittest -v test_tracker
+        run: python3 -m unittest -v test_tracker test_dashboard test_report_store
       - name: Verify both billing accounts on manual request
         if: github.event_name == 'workflow_dispatch' && inputs.mode != 'report'
         env:
@@ -35,18 +37,22 @@ jobs:
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
           TRACKER_MODE: verify
         run: python3 tracker.py
-      - name: Verify both billing accounts on daily schedule
+      - name: Generate and deliver scheduled report
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
-          TRACKER_MODE: verify
+          REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TRACKER_MODE: report
         run: python3 tracker.py
-      - name: Send report only when explicitly requested
+      - name: Generate and deliver requested report
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'report'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TRACKER_MODE: report
