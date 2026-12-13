@@ -162,3 +162,16 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(b"GitHub Cost Tracker",body)
             self.assertNotIn(b'action="/logout"',body)
             self.assertTrue(f.called)
+
+
+    def test_latest_scheduled_report_is_displayed_escaped(self):
+        from datetime import datetime, timezone
+        report={"report_date":"2026-12-14","generated_at":datetime(2026,12,14,tzinfo=timezone.utc).isoformat(),"report":"Private report\n<script>alert(1)</script>"}
+        with patch.dict(os.environ,{"DASHBOARD_PASSWORD":"x"*30,"DASHBOARD_MODE":"live","REPORT_DATABASE_URL":"postgresql://example/db"}),patch("dashboard.fetch_month",return_value=([],None,False)),patch("dashboard.fetch_latest_report",return_value=report):
+            result=[]
+            body=application({"PATH_INFO":"/","REQUEST_METHOD":"GET","QUERY_STRING":"month=2026-11","HTTP_COOKIE":COOKIE+"="+issue_session()},lambda s,h:result.append(s))[0].decode()
+            self.assertEqual(result,["200 OK"])
+            self.assertIn("Son zamanlanmış tam rapor",body)
+            self.assertIn("Private report",body)
+            self.assertIn("&lt;script&gt;",body)
+            self.assertNotIn("<script>alert(1)</script>",body)
