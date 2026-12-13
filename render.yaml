@@ -14,3 +14,5 @@ services:
         sync: false
       - key: DASHBOARD_PASSWORD
         generateValue: true
+      - key: REPORT_DATABASE_URL
+        sync: false
