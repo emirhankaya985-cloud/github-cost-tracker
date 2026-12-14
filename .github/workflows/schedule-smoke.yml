@@ -1,0 +1,57 @@
+name: Cost Tracker Schedule Smoke
+run-name: Cost Tracker Schedule Smoke
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cost-tracker-schedule-smoke
+  cancel-in-progress: false
+
+jobs:
+  record-scheduled-run:
+    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install isolated database writer
+        run: python3 -m pip install 'psycopg[binary]'
+      - name: Record scheduled event outside production reports
+        env:
+          TEST_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF_NAME: ${{ github.ref }}
+          COMMIT_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          CRON_EXPRESSION: '*/5 * * * *'
+        run: |
+          python3 - <<'PY'
+          import os
+          import psycopg
+
+          if os.environ["EVENT_NAME"] != "schedule":
+              raise SystemExit("refusing non-scheduled event")
+          if os.environ["REF_NAME"] != "refs/heads/main":
+              raise SystemExit("refusing non-main ref")
+          with psycopg.connect(os.environ["TEST_DATABASE_URL"], connect_timeout=10, sslmode="require") as conn:
+              inserted = conn.execute(
+                  "SELECT public.record_cost_tracker_schedule_smoke(%s,%s,%s,%s,%s)",
+                  (
+                      int(os.environ["RUN_ID"]),
+                      os.environ["REF_NAME"],
+                      os.environ["COMMIT_SHA"],
+                      os.environ["EVENT_NAME"],
+                      os.environ["CRON_EXPRESSION"],
+                  ),
+              ).fetchone()[0]
+          if inserted is not True:
+              raise SystemExit("scheduled event was not recorded as a new unique run")
+          print("Distinct scheduled smoke event recorded in isolated Neon table.")
+          PY
