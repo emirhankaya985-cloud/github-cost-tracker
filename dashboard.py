@@ -174,7 +174,9 @@ def latest_report_panel():
         return '<section><h2>Son zamanlanmış tam rapor</h2><p class="warn">Rapor deposu okunamadı.</p></section>'
     if report is None:
         return '<section><h2>Son zamanlanmış tam rapor</h2><p class="muted">Henüz zamanlanmış rapor kaydı yok.</p></section>'
-    return '<section><h2>Son zamanlanmış tam rapor</h2><p class="muted">Rapor tarihi: '+esc(report["report_date"])+' · Oluşturulma: '+esc(report["generated_at"])+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto">'+esc(report["report"])+'</pre></section>'
+    is_test=" — manual-test — complete" in report["report"].split("\n",1)[0]
+    title="Son manuel test raporu (otomatik çalışma değildir)" if is_test else "Son zamanlanmış tam rapor"
+    return '<section><h2>'+esc(title)+'</h2><p class="muted">Rapor tarihi: '+esc(report["report_date"])+' · Oluşturulma: '+esc(report["generated_at"])+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto">'+esc(report["report"])+'</pre></section>'
 def application(env,start):
     path=env.get("PATH_INFO","/")
     if path=="/health": return reply(start,"200 OK","OK")

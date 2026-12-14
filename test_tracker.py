@@ -77,10 +77,12 @@ class BillingReportTests(unittest.TestCase):
         with patch.dict(os.environ,{"GITHUB_EVENT_NAME":"schedule","TRACKER_MODE":"report"},clear=True), patch("tracker.build_billing_report",return_value=partial), patch("tracker.save_report") as save, patch("builtins.print"):
             with self.assertRaises(Error): main()
         save.assert_not_called()
-    def test_manual_report_never_persists_or_sends_without_explicit_delivery(self):
+    def test_manual_report_persists_only_as_test_and_never_sends(self):
         good={"report_date":"2026-12-14","source":"manual","status":"complete","accounts":{},"finalized_invoice":"Not available"}
         with patch.dict(os.environ,{"GITHUB_EVENT_NAME":"workflow_dispatch","TRACKER_MODE":"report"},clear=True), patch("tracker.build_billing_report",return_value=good), patch("tracker.save_report") as save, patch("tracker.send") as send, patch("builtins.print"):
             main()
-        save.assert_not_called()
+        save.assert_called_once()
+        self.assertEqual(save.call_args.kwargs,{"source":"manual-test"})
+        self.assertIn(" — manual-test — complete",save.call_args.args[1])
         send.assert_not_called()
 
