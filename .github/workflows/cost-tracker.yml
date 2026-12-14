@@ -1,15 +1,25 @@
 name: GitHub Cost Tracker
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'recovery' && format('Neon recovery {0}', inputs.recovery_date) || 'GitHub Cost Tracker' }}
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify access or generate a private, explicitly labeled test report
+        description: Verify access, generate a manual test report, or accept Neon recovery
         required: true
         type: choice
         default: verify
         options:
           - verify
           - report
+          - recovery
+      recovery_date:
+        description: Neon recovery date (YYYY-MM-DD)
+        required: false
+        type: string
+      recovery_id:
+        description: Neon trigger invocation ID
+        required: false
+        type: string
   pull_request:
     branches: [main]
   schedule:
@@ -21,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   tracker:
-    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && ((github.event_name == 'pull_request') || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TRACKER_ENABLED != 'false')))
+    if: github.repository == 'emirhankaya985-cloud/github-cost-tracker' && ((github.event_name == 'pull_request') || (github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.mode != 'recovery') || vars.TRACKER_ENABLED != 'false')))
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
@@ -33,7 +43,7 @@ jobs:
       - name: Offline unit tests
         run: python3 -m unittest -v test_tracker test_dashboard test_report_store
       - name: Verify both billing accounts on manual request
-        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'report'
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
@@ -55,4 +65,29 @@ jobs:
           REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TRACKER_MODE: report
         run: python3 tracker.py
-
+      - name: Generate and persist Neon recovery report
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'recovery'
+        env:
+          GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
+          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+          RECOVERY_DATE: ${{ inputs.recovery_date }}
+          RECOVERY_ID: ${{ inputs.recovery_id }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import os
+          import re
+          from tracker import TZ, build_billing_report, report_text, save_report
+          today = dt.datetime.now(TZ).date()
+          rid = os.environ["RECOVERY_ID"]
+          if os.environ["RECOVERY_DATE"] != today.isoformat() or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", rid):
+              raise SystemExit("Invalid or stale recovery request")
+          report = build_billing_report(today)
+          if report["status"] != "complete":
+              raise SystemExit("Recovery incomplete; no report saved")
+          report["source"] = "scheduled"
+          body = report_text(report) + "\nNeon automatic recovery invocation: " + rid
+          saved = save_report(today, body, source="scheduled")
+          print("Neon recovery " + rid + (": report saved" if saved else ": existing report retained"))
+          PY
