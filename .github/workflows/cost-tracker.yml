@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify access or generate and deliver a full report
+        description: Verify access or generate a private, explicitly labeled test report
         required: true
         type: choice
         default: verify
@@ -47,13 +47,12 @@ jobs:
           REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TRACKER_MODE: report
         run: python3 tracker.py
-      - name: Generate and deliver requested report
+      - name: Generate and persist requested test report
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'report'
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
           TRACKER_MODE: report
         run: python3 tracker.py
 

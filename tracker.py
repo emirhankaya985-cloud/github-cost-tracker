@@ -285,14 +285,18 @@ def main():
         print("Both official billing APIs responded; this is an access check, not a report.")
         return
     report=build_billing_report(today)
+    event=os.getenv("GITHUB_EVENT_NAME")
+    if event=="workflow_dispatch":
+        report={**report,"source":"manual-test"}
     body=report_text(report)
-    if os.getenv("GITHUB_EVENT_NAME")=="schedule":
-        # Only scheduled runs persist; manual dispatch cannot replace a scheduled row.
+    if event in ("schedule","workflow_dispatch"):
+        source="scheduled" if event=="schedule" else "manual-test"
         if report["status"]=="complete":
-            save_report(today,body,source="scheduled")
-            print("Scheduled report saved privately for "+today.isoformat()+".")
+            saved=save_report(today,body,source=source)
+            print(("Private "+source+" report saved for "+today.isoformat()+".") if saved
+                  else ("Existing report retained; "+source+" did not replace it."))
         else:
-            print("Scheduled report not saved: one or more account datasets are unavailable.")
+            print("Report not saved: one or more account datasets are unavailable.")
     elif report["status"]=="complete" and telegram_configured():
         # Preserve the explicit manual Telegram path; scheduled runs never call it.
         send(body)

@@ -15,17 +15,17 @@ def _connect(env_name):
         raise ReportStoreError("psycopg is unavailable") from exc
 
 def save_report(report_date,report,source="scheduled"):
-    if source!="scheduled":
-        raise ReportStoreError("only scheduled reports may be persisted")
+    if source not in ("scheduled","manual-test"):
+        raise ReportStoreError("unsupported report source")
     if isinstance(report_date,date):
         report_date=report_date.isoformat()
     with _connect("REPORT_DATABASE_WRITE_URL") as conn:
-        conn.execute(
-            "INSERT INTO cost_tracker_reports (report_date,generated_at,report) "
-            "VALUES (%s,now(),%s) "
-            "ON CONFLICT (report_date) DO UPDATE SET generated_at=EXCLUDED.generated_at, report=EXCLUDED.report",
-            (report_date,report),
-        )
+        # The write-only role may execute this narrowly scoped routine, not read reports.
+        result=conn.execute(
+            "SELECT public.store_cost_tracker_report(%s::date,%s::text,%s::text)",
+            (report_date,report,source),
+        ).fetchone()
+        return bool(result[0])
 
 def latest_report():
     with _connect("REPORT_DATABASE_READ_URL") as conn:

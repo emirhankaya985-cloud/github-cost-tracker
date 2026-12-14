@@ -164,6 +164,14 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(f.called)
 
 
+    def test_manual_report_is_labeled_as_test(self):
+        report={"report_date":"2026-12-14","generated_at":"2026-12-14T12:00:00Z","report":"GitHub Cost Tracker — 2026-12-14 — manual-test — complete\nPrivate report"}
+        with patch.dict(os.environ,{"REPORT_DATABASE_READ_URL":"postgresql://example/db"}),patch("dashboard.fetch_latest_report",return_value=report):
+            from dashboard import latest_report_panel
+            body=latest_report_panel()
+        self.assertIn("otomatik çalışma değildir",body)
+        self.assertNotIn("Son zamanlanmış tam rapor",body)
+
     def test_latest_scheduled_report_is_displayed_escaped(self):
         from datetime import datetime, timezone
         report={"report_date":"2026-12-14","generated_at":datetime(2026,12,14,tzinfo=timezone.utc).isoformat(),"report":"Private report\n<script>alert(1)</script>"}
