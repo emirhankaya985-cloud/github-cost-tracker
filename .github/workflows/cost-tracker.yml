@@ -25,7 +25,6 @@ on:
   schedule:
     - cron: '0 6 * * *'
     - cron: '10 23 14 12 *'
-
 permissions:
   contents: read
 concurrency:
@@ -64,3 +63,32 @@ jobs:
         env:
           GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
           GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+          TRACKER_MODE: report
+        run: python3 tracker.py
+      - name: Generate and persist Neon recovery report
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'recovery'
+        env:
+          GH_TOKEN_985: ${{ secrets.GH_TOKEN_985 }}
+          GH_TOKEN_AFK: ${{ secrets.GH_TOKEN_AFK }}
+          REPORT_DATABASE_WRITE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+          RECOVERY_DATE: ${{ inputs.recovery_date }}
+          RECOVERY_ID: ${{ inputs.recovery_id }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import os
+          import re
+          from tracker import TZ, build_billing_report, report_text, save_report
+          today = dt.datetime.now(TZ).date()
+          rid = os.environ["RECOVERY_ID"]
+          if os.environ["RECOVERY_DATE"] != today.isoformat() or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", rid):
+              raise SystemExit("Invalid or stale recovery request")
+          report = build_billing_report(today)
+          if report["status"] != "complete":
+              raise SystemExit("Recovery incomplete; no report saved")
+          report["source"] = "scheduled"
+          body = report_text(report) + "\nNeon automatic recovery invocation: " + rid
+          saved = save_report(today, body, source="scheduled")
+          print("Neon recovery " + rid + (": report saved" if saved else ": existing report retained"))
+          PY
